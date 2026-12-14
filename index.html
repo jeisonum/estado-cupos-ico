@@ -46,6 +46,17 @@
   .status{width:100%;font-size:12px;color:var(--slate)}
   .status .ok{color:#3F7D1F;font-weight:600}.status .warn{color:#B42318;font-weight:600}
 
+  /* ---------- Revisión de datos ---------- */
+  .checks{width:100%;display:flex;flex-direction:column;gap:5px}
+  .checks:empty{display:none}
+  .chk{font-size:12px;line-height:1.4;padding:7px 11px;border-radius:9px;border:1px solid var(--line);background:var(--soft);color:var(--slate)}
+  .chk b{color:var(--ink)}
+  .chk.err{background:#FEF1F0;border-color:#F4C7C3;color:#7A1F17}.chk.err b{color:#7A1F17}
+  .chk.warn{background:#FFF8E6;border-color:#F2DFA6;color:#6B4E0B}.chk.warn b{color:#6B4E0B}
+  .chk.ok{background:#F3F9EA;border-color:#CFE5B2;color:#3F6A17}
+  .chk .tg{font-weight:800;margin-right:6px}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+
   /* ---------- Revisión OCR ---------- */
   .ocr{position:fixed;inset:0;z-index:100;background:rgba(17,24,39,.45);display:flex;align-items:center;justify-content:center;padding:20px}
   .ocr[hidden]{display:none}
@@ -217,6 +228,7 @@
     <button class="btn btn-print" id="pdfBtn">Descargar PDF</button>
     <button class="btn btn-ghost" id="printBtn">Imprimir</button>
     <div class="status" id="status"></div>
+    <div class="checks" id="checks"></div>
   </div>
 </div>
 
@@ -255,7 +267,17 @@ const fmt=n=>Number(n).toLocaleString('es-CO',{maximumFractionDigits:2});
 const pctOf=r=>r.cupos>0?Math.round(r.ocupados/r.cupos*100):0;
 const toNum=v=>{if(typeof v==="number")return v; const n=parseFloat(String(v||"").trim().replace(",","."));return isNaN(n)?0:n;};
 const stripNum=e=>String(e).replace(/^\s*\d+\s*/,"").trim();
-function circOf(s){const n=norm(s); return CIRCS.find(c=>n===c)||(n==="CC"?"CENTROS COMERCIALES":n==="TM"?"TRANSMILENIO":"");}
+function circOf(s){const n=norm(s).replace(/[^A-Z ]/g," ").replace(/\s+/g," ").trim(); if(!n) return "";
+  if(/^(CC|C C|CENTROS? COMERCIAL(ES)?)$/.test(n)) return "CENTROS COMERCIALES";
+  if(/^(TM|TRANSMILENIOS?)$/.test(n)) return "TRANSMILENIO";
+  if(/^VALLAS?$/.test(n)) return "VALLAS";
+  if(/^PEAJES?$/.test(n)) return "PEAJES";
+  return "";}
+/* Fechas: "14 de diciembre de 2026" <-> Date */
+const MESES=["ENERO","FEBRERO","MARZO","ABRIL","MAYO","JUNIO","JULIO","AGOSTO","SEPTIEMBRE","OCTUBRE","NOVIEMBRE","DICIEMBRE"];
+function esDate(t){const m=norm(t).match(/(\d{1,2})\s*DE\s*([A-Z]+)\s*(?:DE|DEL)?\s*(\d{4})/); if(!m)return null; const mi=MESES.indexOf(m[2]); return mi<0?null:new Date(+m[3],mi,+m[1]);}
+const sameDay=(a,b)=>a&&b&&a.getFullYear()===b.getFullYear()&&a.getMonth()===b.getMonth()&&a.getDate()===b.getDate();
+let NOTES={skipped:[],fecha:null};
 function save(k,v){try{localStorage.setItem(k,v)}catch(e){}}
 function load(k){try{return localStorage.getItem(k)}catch(e){return null}}
 
@@ -279,23 +301,25 @@ function parseTable(aoa){
     const p=String(cP>=0?r[cP]:"").trim(), e=String(cE>=0?r[cE]:"").trim();
     if((!p&&!e)||norm(p)==="TOTAL"||norm(e)==="TOTAL"||norm(cC>=0?r[cC]:"")==="TOTAL")continue;
     const cup=toNum(r[cK]), ocu=toNum(r[cO]); if(!cup&&!ocu)continue;
-    if(isMed) rows.push({region:"MED",circuito:"METRO",nombre:stripNum(e||p),codigo:p,tipo:cT>=0?String(r[cT]||"").trim():"",cupos:cup,ocupados:ocu});
-    else { const ci=circOf(r[cC]); rows.push({region:"BOG",circuito:ci,nombre:ci==="CENTROS COMERCIALES"?p.replace(/^CC\s+/i,""):p,codigo:"",tipo:cT>=0?String(r[cT]||"").trim():"",cupos:cup,ocupados:ocu}); }
+    if(isMed){ const k=normCode(p), d=MED_DICT[k]; rows.push({region:"MED",circuito:"METRO",nombre:d?d[0]:stripNum(e||p),codigo:d?k:p,tipo:cT>=0?String(r[cT]||"").trim():(d?d[1]:""),cupos:cup,ocupados:ocu}); }
+    else { const ci=circOf(cC>=0?r[cC]:""); if(!ci){NOTES.skipped.push({nombre:p||e,circ:String(cC>=0?r[cC]:"(sin columna CIRCUITO)").trim()||"(vacío)"});continue;} rows.push({region:"BOG",circuito:ci,nombre:ci==="CENTROS COMERCIALES"?p.replace(/^CC\s+/i,""):p,codigo:"",tipo:cT>=0?String(r[cT]||"").trim():"",cupos:cup,ocupados:ocu}); }
   }
   return rows.length?rows:null;
 }
 /* --- Lectura B: bloque «DETALLE POR PANTALLA» del Dashboard del Aforo Bogotá --- */
 function parseBlock(aoa){
-  const rows=[]; let circ="", cols=null;
+  const rows=[]; let circ="", cols=null, seenDetail=!aoa.some(r=>r.map(norm).includes("DETALLE POR PANTALLA"));
   for(const r of aoa){
     const cells=r.map(norm);
-    const ci=cells.findIndex(x=>CIRCS.includes(x)), pi=cells.indexOf("PANTALLA");
+    const pi=cells.indexOf("PANTALLA"), filled=cells.filter(x=>x);
     if(pi>=0 && cells[pi+3]==="CUPOS" && cells[pi+4]==="AL AIRE"){cols=pi;continue;}
-    if(ci>=0 && cells.filter(x=>x).length===1){circ=cells[ci];cols=null;continue;}
+    if(filled.length===1 && seenDetail){const c=circOf(filled[0]); circ=c||("?"+String(r[cells.findIndex(x=>x)]).trim()); cols=null; continue;}
+    if(filled.length===1 && filled[0]==="DETALLE POR PANTALLA"){seenDetail=true;continue;}
     if(cols===null||!circ)continue;
     const name=String(r[cols]||"").trim();
     if(!name)continue; if(norm(name).startsWith("SUBTOTAL")){cols=null;continue;}
     const cup=toNum(r[cols+3]), ocu=toNum(r[cols+4]); if(!cup&&!ocu)continue;
+    if(circ.startsWith("?")){NOTES.skipped.push({nombre:name,circ:circ.slice(1)});continue;}
     rows.push({region:"BOG",circuito:circ,nombre:circ==="CENTROS COMERCIALES"?name.replace(/^CC\s+/i,""):name,codigo:"",tipo:String(r[cols+2]||"").trim(),cupos:cup,ocupados:ocu});
   }
   return rows.length?rows:null;
@@ -303,8 +327,10 @@ function parseBlock(aoa){
 function parseWorkbook(buf){
   const wb=XLSX.read(buf,{type:"array"});
   const sheets=wb.SheetNames.map(n=>XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,defval:""}));
-  for(const a of sheets){const t=parseTable(a); if(t) return t;}
-  for(const a of sheets){const b=parseBlock(a); if(b) return b;}
+  NOTES={skipped:[],fecha:null};
+  for(const a of sheets){ for(const r of a.slice(0,8)){ for(const c of r){ const m=String(c).match(/actualizado al\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i); if(m&&!NOTES.fecha) NOTES.fecha=new Date(+m[3],+m[2]-1,+m[1]); } } }
+  for(const a of sheets){const sk=NOTES.skipped.length; const t=parseTable(a); if(t) return t; NOTES.skipped.length=sk;}
+  for(const a of sheets){const sk=NOTES.skipped.length; const b=parseBlock(a); if(b) return b; NOTES.skipped.length=sk;}
   throw new Error("no encontré datos de pantallas. Si el Excel tiene fórmulas, ábrelo en Excel, guárdalo y vuelve a cargarlo.");
 }
 
@@ -313,7 +339,8 @@ function parseWorkbook(buf){
 const longDate=d=>d.toLocaleDateString('es-CO',{day:'numeric',month:'long',year:'numeric'});
 const agg=rs=>{const cu=rs.reduce((a,r)=>a+r.cupos,0), oc=rs.reduce((a,r)=>a+r.ocupados,0);
   const c={full:0,high:0,mid:0,low:0}; rs.forEach(r=>c[statKey(pctOf(r))]++);
-  return {n:rs.length,cu,oc,lib:rs.reduce((x,r)=>x+Math.max(r.cupos-r.ocupados,0),0),p:cu?Math.round(oc/cu*100):0,c};};
+  return {n:rs.length,cu,oc,lib:rs.reduce((x,r)=>x+Math.max(r.cupos-r.ocupados,0),0),over:rs.reduce((x,r)=>x+Math.max(r.ocupados-r.cupos,0),0),p:cu?Math.round(oc/cu*100):0,c};};
+const overTxt=a=>a.over?` (incluye ${fmt(a.over)} por encima de los cupos)`:"";
 
 function donut(pct){
   const r=34,c=2*Math.PI*r,on=c*Math.min(pct,100)/100;
@@ -361,7 +388,7 @@ function page1(rows,corte,total){
     <div class="title"><div><h1>Estado de cupos</h1>
       <p>${MODE==="BOG"?"Ocupación de las pantallas digitales de Bogotá por unidad de negocio: Transmilenio, centros comerciales, vallas y peajes.":"Ocupación de las pantallas digitales de la compañía por unidad de negocio: Red Metro de Medellín y aforo de Bogotá."}</p></div><div class="pgno">Página 1 de ${total} · Resumen</div></div>
     <div class="p1">
-    <div class="stats"><div class="donut">${donut(A.p)}<div class="dl">${fmt(A.oc)} de ${fmt(A.cu)} cupos</div></div>
+    <div class="stats"><div class="donut">${donut(A.p)}<div class="dl">${fmt(A.oc)} de ${fmt(A.cu)} cupos</div>${A.over?`<div class="dl" style="margin-top:2px;letter-spacing:0;text-transform:none;font-weight:600">+${fmt(A.over)} sobre los cupos</div>`:""}</div>
       <div class="kpis">
         <div class="kpi"><div class="v">${A.n}</div><div class="l">Pantallas activas</div><div class="s">${fmt(A.lib)} cupos libres</div></div>
         ${["full","high","mid","low"].map(k=>`<div class="kpi"><div class="v">${A.c[k]}<span class="of"> de ${A.n}</span></div><div class="l"><span class="sq" style="background:${ST[k].c}"></span>${ST[k].l}</div><div class="s">${ST[k].r}</div></div>`).join("")}
@@ -380,7 +407,7 @@ function page1(rows,corte,total){
           <div class="ubar"><span style="width:${Math.min(a.p,100)}%;background:${u.color}"></span></div>
           <div class="us"><b>${fmt(a.oc)}</b> de ${fmt(a.cu)} ocupados</div>
           <div class="us"><b>${fmt(a.lib)}</b> cupos libres</div>
-          <div class="us"><b>${a.n}</b> pantallas</div></div>`;}).join("")}
+          <div class="us"><b>${a.n}</b> pantallas</div>${a.over?`<div class="us"><b>+${fmt(a.over)}</b> por encima de los cupos</div>`:""}</div>`;}).join("")}
     </div>
     </div>
   </div>`;
@@ -403,7 +430,7 @@ function block(u,rs,cols,wide){
   return `<div class="ublock${wide?" wide":""}">
     <div class="uh"><span class="sw" style="background:${u.color}"></span><div class="uhm">
       <div class="l1"><span class="un" style="color:${u.color}">${u.name}</span><span class="up" style="color:${u.color}">${a.p}%</span></div>
-      <div class="l2"><small>${CITY[u.city]} · ${a.n} pantallas · ${fmt(a.oc)} de ${fmt(a.cu)} cupos · ${fmt(a.lib)} libres</small><span class="cnt">${cnt}</span></div></div></div>
+      <div class="l2"><small>${CITY[u.city]} · ${a.n} pantallas · ${fmt(a.oc)} de ${fmt(a.cu)} cupos${a.over?` (+${fmt(a.over)} por encima)`:""} · ${fmt(a.lib)} libres</small><span class="cnt">${cnt}</span></div></div></div>
     <div class="ub">${["full","high","mid","low"].map(k=>{const g=sorted.filter(r=>statKey(pctOf(r))===k); if(!g.length) return "";
       return `<div class="grp"><div class="gh"><span class="sq" style="background:${ST[k].c};${k==="low"?"border:1px solid #B8BEC9":""}"></span>${ST[k].l}<span class="gr">· ${cols>1?ST[k].r+" · ":""}${g.length} ${g.length===1?"pantalla":"pantallas"}</span></div>
         <div class="rows" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">${g.map(r=>rowHTML(r,u)).join("")}</div></div>`;}).join("")}</div></div>`;
@@ -422,7 +449,7 @@ function pageCity(city,rows,corte,no,total){
   const title=city==="MED"?"Medellín · Red Metro":"Bogotá · "+units.map(u=>u.name).join(", ");
   return `<div class="sheet">${header(corte,"Ecosistema DOOH i.Co · "+CITY[city])}
     <div class="title"><div><h1 class="sm">${title}</h1>
-      <p>${a.n} pantallas · ${fmt(a.oc)} de ${fmt(a.cu)} cupos ocupados (${a.p}%) · ${fmt(a.lib)} cupos libres. Pantallas agrupadas por nivel de ocupación, de mayor a menor.</p></div>
+      <p>${a.n} pantallas · ${fmt(a.oc)} de ${fmt(a.cu)} cupos ocupados (${a.p}%)${overTxt(a)} · ${fmt(a.lib)} cupos libres. Pantallas agrupadas por nivel de ocupación, de mayor a menor.</p></div>
       <div class="pgno">Página ${no} de ${total} · ${CITY[city]}</div></div>
     <div class="ublocks">${html}</div>
     ${no===2?`<div class="foot">
@@ -438,27 +465,58 @@ function render(){
   const cities=["MED","BOG"].filter(c=>rows.some(r=>r.region===c)), total=1+cities.length;
   document.getElementById('stage').innerHTML=page1(rows,corte,total)+cities.map((c,i)=>pageCity(c,rows,corte,i+2,total)).join("");
 }
+/* ---------- Revisión automática antes de descargar ---------- */
+function checks(){
+  const out=[], add=(lv,t)=>out.push({lv,t}), list=a=>a.slice(0,6).join(", ")+(a.length>6?` y ${a.length-6} más`:"");
+  const cities=MODE==="BOG"?["BOG"]:["MED","BOG"];
+  const corteD=esDate(corteIn.value);
+  if(!cities.some(k=>SRC[k].rows.length)) return [{lv:"err",t:"Todavía no hay datos cargados."}];
+  cities.forEach(k=>{
+    const S=SRC[k], rs=S.rows, C=CITY[k];
+    if(!rs.length){ add("err",`Falta cargar <b>${C}</b>: el informe ${MODE==="CIA"?"de Compañía ":""}saldría sin ${C}.`); return; }
+    if(S.skipped&&S.skipped.length) add("err",`<b>${S.skipped.length} ${S.skipped.length===1?"pantalla de "+C+" no entró":"pantallas de "+C+" no entraron"}</b> al informe porque no reconozco el circuito: `+list(S.skipped.map(x=>`${esc(x.nombre)} (“${esc(x.circ)}”)`))+`. Corrige el nombre del circuito en el archivo y vuelve a cargarlo.`);
+    if(S.fecha && corteD && !sameDay(S.fecha,corteD)) add("warn",`Los datos de <b>${C}</b> son del <b>${longDate(S.fecha)}</b>, pero el corte dice <b>${longDate(corteD)}</b>.`);
+    const dec=rs.filter(r=>r.cupos%1!==0); if(dec.length) add("warn",`<b>Cupos con decimales en ${C}</b> (revisa si el total de cupos está bien): `+list(dec.map(r=>`${esc(r.nombre)} ${fmt(r.cupos)}`))+".");
+    const zero=rs.filter(r=>!r.cupos&&r.ocupados); if(zero.length) add("err",`<b>Pantallas sin cupos pero con ocupación en ${C}</b>: `+list(zero.map(r=>esc(r.nombre)))+".");
+    const seen={}, dup=[]; rs.forEach(r=>{const key=r.circuito+"|"+(r.codigo||r.nombre); if(seen[key]) dup.push(r.codigo||r.nombre); seen[key]=1;});
+    if(dup.length) add("err",`<b>Pantallas repetidas en ${C}</b>: ${list([...new Set(dup)].map(esc))}.`);
+    if(k==="MED"){ const miss=Object.keys(MED_DICT).filter(c=>!rs.some(r=>r.codigo===c)), extra=rs.filter(r=>!MED_DICT[r.codigo]);
+      if(miss.length) add("warn",`<b>Faltan pantallas de Medellín</b>: ${list(miss)}.`);
+      if(extra.length) add("warn",`<b>Códigos de Medellín que no conozco</b>: ${list(extra.map(r=>esc(r.codigo||r.nombre)))}.`); }
+    const over=rs.filter(r=>r.ocupados>r.cupos); if(over.length) add("info",`Sobreocupación en ${C} (se muestra en el informe): `+list(over.map(r=>`${esc(r.nombre)} ${fmt(r.ocupados)}/${fmt(r.cupos)}`))+".");
+  });
+  if(!corteD) add("warn",`No entiendo la fecha de corte. Escríbela así: <b>14 de diciembre de 2026</b>.`);
+  if(!out.some(x=>x.lv!=="info")) out.unshift({lv:"ok",t:"✓ Revisión: todo cuadra. Puedes descargar el informe."});
+  return out;
+}
+function renderChecks(){
+  const cs=checks(), TAGS={err:"Error",warn:"Revisar",info:"Info",ok:""};
+  document.getElementById('checks').innerHTML=cs.map(c=>`<div class="chk ${c.lv==="info"?"":c.lv}">${TAGS[c.lv]?`<span class="tg">${TAGS[c.lv]}:</span>`:""}${c.t}</div>`).join("");
+  const none=cs.length===1&&cs[0].t.startsWith("Todavía");
+  document.getElementById('pdfBtn').disabled=none; document.getElementById('printBtn').disabled=none;
+}
 function setStatus(extra){
   const s=k=>SRC[k].name?`<span class="ok">✓ ${CITY[k]}: ${esc(SRC[k].name)}</span> (${SRC[k].rows.length} pantallas)`
     :(SRC[k].rows.length?`${CITY[k]}: <b>datos de ejemplo</b>`:`<span class="warn">Falta cargar ${CITY[k]}</span>`);
   document.getElementById('status').innerHTML=(MODE==="BOG"?s("BOG"):s("BOG")+" · "+s("MED"))+(extra||"");
   ["MED","BOG"].forEach(k=>document.getElementById('drop'+k).classList.toggle('ok',!!SRC[k].name));
+  renderChecks();
 }
 /* Datos ocultos en los PDF que genera este HTML (para poder volver a cargarlos y unificarlos) */
 const TAG="ICODOOH1:";
-const packData=rows=>btoa(unescape(encodeURIComponent(JSON.stringify({v:1,rows}))));
+const packData=(rows,corte)=>btoa(unescape(encodeURIComponent(JSON.stringify({v:1,rows,corte}))));
 function readPdfData(buf){
   const txt=new TextDecoder("iso-8859-1").decode(new Uint8Array(buf));
   const m=txt.match(/ICODOOH1:([A-Za-z0-9+\/=]+)/);
-  if(!m) throw new Error("este PDF no trae los datos de las pantallas, solo la imagen del informe. Para Bogotá, vuelve a sacar el PDF con esta versión del HTML; para Medellín, carga el Excel de ocupación.");
-  return JSON.parse(decodeURIComponent(escape(atob(m[1])))).rows;
+  if(!m) throw new Error("este PDF no trae los datos de las pantallas, solo la imagen del informe. Si es de Bogotá, carga el Excel del Aforo; si es el PDF del ERP de Medellín, suéltalo en la casilla de Medellín.");
+  const o=JSON.parse(decodeURIComponent(escape(atob(m[1])))); const rows=o.rows; rows.fecha=o.corte?new Date(o.corte):null; return rows;
 }
 /* ===================== Lectura por OCR del PDF de Medellín (ERP) =====================
    El PDF del ERP es una sola foto del informe. Se extrae la imagen, se amplía al doble
    y se lee con Tesseract. Cada pantalla se arma con: código + fracción (ocupados/cupos)
    + porcentaje. El porcentaje se usa para corregir fracciones mal leídas, y el resultado
    se compara con el total que trae el propio informe ("134,8 DE 264 CUPOS"). */
-const MED_DICT={"ENV-B": ["ENVIGADO", "MM", 8], "ITA-A": ["ITAGÜI", "MM", 8], "HOS-A": ["HOSPITAL", "MM", 8], "SAT-A": ["SAN ANTONIO TRANVIA", "MM", 8], "BAN-A": ["SABANETA", "MM", 8], "SAB": ["SAN ANTONIO B", "AAA", 8], "BER-B": ["PARQUE BERRIO", "MM", 8], "NIQ-A": ["NIQUIA", "PG", 8], "STA-A": ["LA ESTRELLA", "PG", 8], "CAT-A": ["AGUACATALA", "PG", 8], "POB-A": ["POBLADO", "AAA", 8], "SAA-B": ["SAN ANTONIO (ORIENTAL)", "AAA", 8], "BER-A": ["PARQUE BERRIO", "PG", 8], "HOS-B": ["HOSPITAL", "PG", 8], "CAR-A": ["CARIBE", "PG", 8], "ACE LK": ["ACEVEDO K", "MM", 8], "ACE LP": ["ACEVEDO P", "MM", 8], "FLO-A": ["FLORESTA", "MM", 8], "POB-B": ["POBLADO", "AAA", 8], "IND-A": ["INDUSTRIALES", "AAA", 8], "NIQ-B": ["NIQUIA", "AAA", 8], "AYU-A": ["AYURÁ", "MM", 8], "BEO-A": ["BELLO", "PG", 8], "EST-A": ["ESTADIO", "PG", 8], "INB-A": ["INDUSTRIALES BUSES", "MM", 8], "XPO-A": ["EXPOSICIONES", "MM", 8], "SAA-A": ["SAN ANTONIO (OCCIDENTAL)", "PG", 8], "MAD-A": ["MADERA", "MM", 8], "JAV-A": ["SAN JAVIER", "PG", 8], "UNI-A": ["UNIVERSIDAD", "MM", 8], "ENV-A": ["ENVIGADO", "AAA", 8], "ACE-A": ["ACEVEDO", "PG", 8], "JAV-B": ["SAN JAVIER", "MM", 8]};   /* código -> [estación, tipo, cupos] */
+const MED_DICT={"ENV-B": ["ENVIGADO B", "MM", 8], "ITA-A": ["ITAGÜI", "MM", 8], "HOS-A": ["HOSPITAL A", "MM", 8], "SAT-A": ["SAN ANTONIO TRANVIA", "MM", 8], "BAN-A": ["SABANETA", "MM", 8], "SAB": ["SAN ANTONIO B", "AAA", 8], "BER-B": ["PARQUE BERRIO B", "MM", 8], "NIQ-A": ["NIQUIA A", "PG", 8], "STA-A": ["LA ESTRELLA", "PG", 8], "CAT-A": ["AGUACATALA", "PG", 8], "POB-A": ["POBLADO A", "AAA", 8], "SAA-B": ["SAN ANTONIO (ORIENTAL)", "AAA", 8], "BER-A": ["PARQUE BERRIO A", "PG", 8], "HOS-B": ["HOSPITAL B", "PG", 8], "CAR-A": ["CARIBE", "PG", 8], "ACE LK": ["ACEVEDO K", "MM", 8], "ACE LP": ["ACEVEDO P", "MM", 8], "FLO-A": ["FLORESTA", "MM", 8], "POB-B": ["POBLADO B", "AAA", 8], "IND-A": ["INDUSTRIALES", "AAA", 8], "NIQ-B": ["NIQUIA B", "AAA", 8], "AYU-A": ["AYURÁ", "MM", 8], "BEO-A": ["BELLO", "PG", 8], "EST-A": ["ESTADIO", "PG", 8], "INB-A": ["INDUSTRIALES BUSES", "MM", 8], "XPO-A": ["EXPOSICIONES", "MM", 8], "SAA-A": ["SAN ANTONIO (OCCIDENTAL)", "PG", 8], "MAD-A": ["MADERA", "MM", 8], "JAV-A": ["SAN JAVIER A", "PG", 8], "UNI-A": ["UNIVERSIDAD", "MM", 8], "ENV-A": ["ENVIGADO A", "AAA", 8], "ACE-A": ["ACEVEDO", "PG", 8], "JAV-B": ["SAN JAVIER B", "MM", 8]};   /* código -> [estación, tipo, cupos] */
 const TESS_URL="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
 function loadScript(src){return new Promise((ok,ko)=>{if(window.Tesseract)return ok();const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>ko(new Error("no pude cargar el lector OCR (revisa la conexión a internet)."));document.head.appendChild(s);});}
 function extractJpeg(buf){
@@ -517,7 +575,8 @@ function parseOcr(words,fullText){
   /* total que imprime el ERP: "134,8 DE 264 CUPOS" */
   const m=String(fullText).replace(/\s+/g," ").match(/(\d+(?:[.,]\d+)?)\s*DE\s*(\d+)\s*CUPOS/i);
   const head=m?{oc:parseFloat(m[1].replace(",",".")),cu:parseInt(m[2])}:null;
-  return {rows,head};
+  const fc=String(fullText).replace(/\s+/g," ").match(/CORTE:?\s*(\d{1,2}\s*DE\s*[A-Za-zÁÉÍÓÚáéíóú]+\s*DE\s*\d{4})/i);
+  return {rows,head,fecha:fc?esDate(fc[1]):null};
 }
 async function ocrMedellin(file,onProgress){
   let blob=file;
@@ -556,11 +615,11 @@ function ocrRender(){
     <td>${r.cupos?Math.round(r.ocupados/r.cupos*100):0}%</td><td class="fg">${esc(r.flag)}</td></tr>`).join("");
   document.querySelectorAll('#ocrBody input').forEach(inp=>inp.addEventListener('change',e=>{const r=OCR_STATE.rows[+e.target.dataset.i]; r.ocupados=toNum(e.target.value); r.flag=""; ocrRender();}));
 }
-function ocrOpen(rows,head,name){OCR_STATE={rows,head,name}; document.getElementById('ocrBox').hidden=false; ocrRender();}
+function ocrOpen(rows,head,name,fecha){OCR_STATE={rows,head,name,fecha}; document.getElementById('ocrBox').hidden=false; ocrRender();}
 function ocrClose(){document.getElementById('ocrBox').hidden=true;}
 function ocrUse(){
-  const {rows,name}=OCR_STATE;
-  SRC.MED={rows:rows.map(r=>({region:"MED",circuito:"METRO",nombre:r.nombre,codigo:r.codigo,tipo:r.tipo,cupos:+r.cupos,ocupados:+r.ocupados})),name:name+" (leído)"};
+  const {rows,name,fecha}=OCR_STATE;
+  SRC.MED={rows:rows.map(r=>({region:"MED",circuito:"METRO",nombre:r.nombre,codigo:r.codigo,tipo:r.tipo,cupos:+r.cupos,ocupados:+r.ocupados})),name:name+" (leído)",fecha,skipped:[]};
   if(!SRC.BOG.name) SRC.BOG={rows:[],name:null};
   ocrClose(); render(); setStatus();
 }
@@ -577,20 +636,25 @@ async function handleFile(f,slot){
   try{
     const isPdf=/\.pdf$/i.test(f.name), isImg=/\.(png|jpe?g)$/i.test(f.name);
     let rows=null;
-    if(isPdf){ try{ rows=readPdfData(await f.arrayBuffer()); }catch(e){ rows=null; } }
+    let fecha=null, skipped=[];
+    if(isPdf){ try{ rows=readPdfData(await f.arrayBuffer()); fecha=rows.fecha; }catch(e){ if(slot==="BOG") throw e; rows=null; } }
     if(isPdf&&!rows || isImg){
       /* PDF sin datos (el del ERP de Medellín) o imagen: se lee con OCR y se revisa antes de usar */
       st.innerHTML=`Leyendo <b>${esc(f.name)}</b> con OCR… preparando`;
       const res=await ocrMedellin(f,pc=>{st.innerHTML=`Leyendo <b>${esc(f.name)}</b> con OCR… ${pc}%`;});
       if(!res.rows.length) throw new Error("no encontré pantallas en la imagen. ¿Es el informe de estado de cupos de Medellín?");
-      setStatus(); ocrOpen(res.rows,res.head,f.name); return;
+      setStatus(); ocrOpen(res.rows,res.head,f.name,res.fecha); return;
     }
-    if(!rows) rows=parseWorkbook(await f.arrayBuffer());
-    const regs=[...new Set(rows.map(r=>r.region))];
-    regs.forEach(reg=>{SRC[reg]={rows:rows.filter(r=>r.region===reg),name:f.name};});
+    if(!rows){ rows=parseWorkbook(await f.arrayBuffer()); fecha=NOTES.fecha; skipped=NOTES.skipped.slice(); }
+    let regs=[...new Set(rows.map(r=>r.region))];
+    /* Un archivo con las dos ciudades (PDF Compañía) solo llena la casilla donde se soltó */
+    const partial=regs.length>1&&regs.includes(slot);
+    if(partial) regs=[slot];
+    if(!regs.length && skipped.length) regs=[slot];
+    regs.forEach(reg=>{SRC[reg]={rows:rows.filter(r=>r.region===reg),name:f.name,fecha,skipped:reg==="BOG"?skipped:[]};});
     ["MED","BOG"].forEach(k=>{ if(!SRC[k].name) SRC[k]={rows:[],name:null}; });
     render();
-    setStatus(!regs.includes(slot)&&regs.length===1?` · <span class="warn">Ojo:</span> ${esc(f.name)} es de ${CITY[regs[0]]}, lo puse en su casilla.`:"");
+    setStatus(partial?` · De ${esc(f.name)} solo tomé ${CITY[slot]}.`:(!regs.includes(slot)&&regs.length===1?` · <span class="warn">Ojo:</span> ${esc(f.name)} es de ${CITY[regs[0]]}, lo puse en su casilla.`:""));
   }catch(err){st.innerHTML=`<span class="warn">No pude leer ${esc(f.name)}:</span> ${esc(err.message)}`;}
 }
 
@@ -602,7 +666,7 @@ const fileIn=document.getElementById('file'); let slot="MED";
   d.addEventListener('drop',e=>{[...e.dataTransfer.files].forEach(f=>handleFile(f,k));});});
 fileIn.addEventListener('change',e=>{[...e.target.files].forEach(f=>handleFile(f,slot)); e.target.value='';});
 const corteIn=document.getElementById('corte');
-corteIn.addEventListener('input',()=>render());
+corteIn.addEventListener('input',()=>{render(); renderChecks();});
 
 async function exportPDF(){
   const btn=document.getElementById('pdfBtn');
@@ -613,7 +677,7 @@ async function exportPDF(){
     const {jsPDF}=window.jspdf;
     const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
     const shown=(MODE==="BOG"?SRC.BOG.rows:[...SRC.MED.rows,...SRC.BOG.rows]).map(({region,circuito,nombre,codigo,tipo,cupos,ocupados})=>({region,circuito,nombre,codigo,tipo,cupos,ocupados}));
-    pdf.setProperties({title:'Estado de cupos · i.Co medios',creator:'Estado de cupos i.Co',subject:TAG+packData(shown)});
+    pdf.setProperties({title:'Estado de cupos · i.Co medios',creator:'Estado de cupos i.Co',subject:TAG+packData(shown,(esDate(corteIn.value)||new Date()).toISOString())});
     const pw=pdf.internal.pageSize.getWidth(), ph=pdf.internal.pageSize.getHeight();
     const sheets=[...document.querySelectorAll('.sheet')], canv=[];
     for(const s of sheets) canv.push(await html2canvas(s,{scale:3,backgroundColor:'#ffffff',useCORS:true,logging:false,windowWidth:s.scrollWidth,windowHeight:s.scrollHeight}));
