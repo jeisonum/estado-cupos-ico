@@ -46,6 +46,26 @@
   .status{width:100%;font-size:12px;color:var(--slate)}
   .status .ok{color:#3F7D1F;font-weight:600}.status .warn{color:#B42318;font-weight:600}
 
+  /* ---------- Página de horarios ---------- */
+  .hgrid{display:grid;grid-template-columns:1fr 1.15fr;gap:14px;align-items:start;margin-top:6px}
+  .hcol{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .hcard{border:1px solid var(--line);border-top:5px solid;border-radius:12px;padding:14px 16px 10px;background:#fff}
+  .hcard .hn{display:flex;align-items:center;gap:8px;font-family:'Archivo',sans-serif;font-weight:700;font-size:15px;color:var(--ink);margin-bottom:8px}
+  .hcard .hc{font-size:10.5px;color:var(--slate);margin:-4px 0 6px}
+  .hrow{display:block;padding:8px 0;border-top:1px solid var(--line);font-size:12.5px}
+  .hrow .d{display:block;color:var(--slate);font-size:10px;letter-spacing:.06em;text-transform:uppercase;font-weight:700;margin-bottom:2px}
+  .hrow .w{white-space:nowrap}
+  .hrow .t{font-weight:700;color:var(--ink);white-space:nowrap}
+  .hrow .h{color:var(--slate);font-weight:600;font-size:10.5px;margin-left:6px}
+  .hrow.none .t{font-weight:500;color:#9AA0AE;font-style:italic}
+  table.ht{width:100%;border-collapse:collapse;font-size:11.5px}
+  table.ht th{font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--slate);text-align:left;font-weight:700;padding:0 0 7px}
+  table.ht td{padding:7px 0;border-top:1px solid var(--line);vertical-align:baseline}
+  table.ht td:first-child{font-weight:600;color:var(--ink)}
+  table.ht td .t{font-weight:700;color:var(--ink);white-space:nowrap}
+  table.ht td .h{color:var(--slate);font-weight:600;font-size:10.5px;margin-left:5px}
+  .hnote{font-size:10.5px;color:var(--slate);margin-top:10px}
+
   /* ---------- Revisión de datos ---------- */
   .checks{width:100%;display:flex;flex-direction:column;gap:5px}
   .checks:empty{display:none}
@@ -423,22 +443,29 @@ function rowHTML(r,u){
     <span class="rcode">${code} · ${fmt(r.ocupados)}/${fmt(r.cupos)}</span>
     <span class="rb"><span style="width:${Math.min(p,100)}%;background:${ST[k].c}"></span></span></div>`;
 }
-function block(u,rs,cols,wide){
+/* Color de la unidad con transparencia: la intensidad del cuadrito indica el nivel de ocupación */
+const tint=(hex,a)=>{const n=parseInt(hex.slice(1),16);return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`;};
+const LEVEL_A={full:1,high:.72,mid:.42,low:.16};
+function block(u,rs,cols,wide,nn){ nn=nn||["pantalla","pantallas"];
   const a=agg(rs), sorted=rs.slice().sort((x,y)=>pctOf(y)-pctOf(x)||x.nombre.localeCompare(y.nombre));
   const ONE={full:"cupo completo",high:"casi llena",mid:"ocupación media",low:"ocupación baja"}, MANY={full:"cupo completo",high:"casi llenas",mid:"ocupación media",low:"ocupación baja"};
-  const cnt=["full","high","mid","low"].filter(k=>a.c[k]).map(k=>`<span class="cntp"><b>${a.c[k]}</b> ${a.c[k]===1?ONE[k]:MANY[k]}</span>`).join("");
+  const cnt=["full","high","mid","low"].filter(k=>a.c[k]).map(k=>`<span class="cntp" style="background:${tint(u.color,.09)};color:${u.color}"><b style="color:${u.color}">${a.c[k]}</b> ${a.c[k]===1?ONE[k]:MANY[k]}</span>`).join("");
   return `<div class="ublock${wide?" wide":""}">
     <div class="uh"><span class="sw" style="background:${u.color}"></span><div class="uhm">
       <div class="l1"><span class="un" style="color:${u.color}">${u.name}</span><span class="up" style="color:${u.color}">${a.p}%</span></div>
-      <div class="l2"><small>${CITY[u.city]} · ${a.n} pantallas · ${fmt(a.oc)} de ${fmt(a.cu)} cupos${a.over?` (+${fmt(a.over)} por encima)`:""} · ${fmt(a.lib)} libres</small><span class="cnt">${cnt}</span></div></div></div>
+      <div class="l2"><small>${CITY[u.city]} · ${a.n} ${a.n===1?nn[0]:nn[1]} · ${fmt(a.oc)} de ${fmt(a.cu)} cupos${a.over?` (+${fmt(a.over)} por encima)`:""} · ${fmt(a.lib)} libres</small><span class="cnt">${cnt}</span></div></div></div>
     <div class="ub">${["full","high","mid","low"].map(k=>{const g=sorted.filter(r=>statKey(pctOf(r))===k); if(!g.length) return "";
-      return `<div class="grp"><div class="gh"><span class="sq" style="background:${ST[k].c};${k==="low"?"border:1px solid #B8BEC9":""}"></span>${ST[k].l}<span class="gr">· ${cols>1?ST[k].r+" · ":""}${g.length} ${g.length===1?"pantalla":"pantallas"}</span></div>
+      return `<div class="grp"><div class="gh" style="color:${u.color};border-bottom-color:${tint(u.color,.35)}"><span class="sq" style="background:${tint(u.color,LEVEL_A[k])};${k==="low"?`border:1px solid ${tint(u.color,.5)}`:""}"></span>${ST[k].l}<span class="gr">· ${cols>1?ST[k].r+" · ":""}${g.length} ${g.length===1?nn[0]:nn[1]}</span></div>
         <div class="rows" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">${g.map(r=>rowHTML(r,u)).join("")}</div></div>`;}).join("")}</div></div>`;
 }
+const isMM=r=>String(r.tipo||(MED_DICT[r.codigo]||[])[1]||"").toUpperCase()==="MM";
 function pageCity(city,rows,corte,no,total){
   const by=k=>rows.filter(r=>r.circuito===k), has=k=>by(k).length>0;
   let html="";
-  if(city==="MED"){ if(has("METRO")) html=block(U.METRO,by("METRO"),4,false); }
+  if(city==="MED"){ if(has("METRO")){
+    const rs=by("METRO"), scr=rs.filter(r=>!isMM(r)), mm=rs.filter(isMM);
+    const parts=[scr.length?block({...U.METRO,name:"Pantallas"},scr,2,false):"", mm.length?block({...U.METRO,name:"Megamupis"},mm,2,false,["megamupi","megamupis"]):""].filter(Boolean);
+    html=`<div class="ugrid" style="grid-template-columns:${parts.map(()=>"1fr").join(" ")}">${parts.join("")}</div>`; } }
   else{
     if(has("TRANSMILENIO")) html+=block(U.TRANSMILENIO,by("TRANSMILENIO"),4,false);
     const rest=["CENTROS COMERCIALES","VALLAS","PEAJES"].filter(has);
@@ -449,7 +476,7 @@ function pageCity(city,rows,corte,no,total){
   const title=city==="MED"?"Medellín · Red Metro":"Bogotá · "+units.map(u=>u.name).join(", ");
   return `<div class="sheet">${header(corte,"Ecosistema DOOH i.Co · "+CITY[city])}
     <div class="title"><div><h1 class="sm">${title}</h1>
-      <p>${a.n} pantallas · ${fmt(a.oc)} de ${fmt(a.cu)} cupos ocupados (${a.p}%)${overTxt(a)} · ${fmt(a.lib)} cupos libres. Pantallas agrupadas por nivel de ocupación, de mayor a menor.</p></div>
+      <p>${city==="MED"?(()=>{const m=rows.filter(r=>r.region==="MED"&&isMM(r)).length;return `${a.n-m} pantallas y ${m} megamupis`;})():a.n+" pantallas"} · ${fmt(a.oc)} de ${fmt(a.cu)} cupos ocupados (${a.p}%)${overTxt(a)} · ${fmt(a.lib)} cupos libres. Pantallas agrupadas por nivel de ocupación, de mayor a menor.</p></div>
       <div class="pgno">Página ${no} de ${total} · ${CITY[city]}</div></div>
     <div class="ublocks">${html}</div>
     ${no===2?`<div class="foot">
@@ -459,11 +486,48 @@ function pageCity(city,rows,corte,no,total){
   </div>`;
 }
 
+/* ---------- Horarios de encendido (horario full time) ----------
+   Fuente: Horarios_pantallas_iCo (Bogotá) e imagen del horario del Metro de Medellín. Para cambiar un horario, edítalo aquí. */
+const HORARIOS={
+  METRO:{nota:"Pantallas y megamupis del circuito",fr:[["Lunes a sábado","4:30 am","11:00 pm"],["Domingos y festivos","5:00 am","10:00 pm"]]},
+  TRANSMILENIO:{nota:"Todas las pantallas de Transmilenio",fr:[["Lunes a sábado","5:00 am","11:00 pm"],["Domingos","5:00 am","10:00 pm"]]},
+  VALLAS:{nota:"Todas las vallas",fr:[["Lunes a sábado","6:00 am","11:00 pm"],["Domingos","7:00 am","10:00 pm"]]},
+  PEAJES:{pant:[["Totem",[["Lunes a domingo","5:30 am","11:00 pm"]]],["Peaje Andes",[["Lunes a domingo","6:00 am","10:00 pm"]]],["Estambul",null]]},
+  CC:{dias:["Domingo a miércoles","Jueves a sábado"],pant:[
+    ["Santafé","8:00 am","10:00 pm","8:00 am","11:00 pm"],["Gran Estación","8:00 am","10:00 pm","8:00 am","11:00 pm"],
+    ["Jardín Plaza","9:00 am","11:00 pm","9:00 am","11:00 pm"],["Andino","6:00 am","10:00 pm","7:00 am","11:00 pm"],
+    ["Portobelo","6:00 am","10:00 pm","7:00 am","11:00 pm"],["Centro 93","6:00 am","10:00 pm","7:00 am","11:00 pm"],
+    ["Nuestro Bogotá","7:00 am","11:00 pm","7:00 am","11:00 pm"],["Home Sentry","6:30 am","10:30 pm","6:30 am","11:30 pm"],
+    ["Santa Ana","6:00 am","10:00 pm","7:00 am","11:00 pm"],["El Tesoro","6:00 am","10:00 pm","7:00 am","11:00 pm"]]}
+};
+const hMin=t=>{const m=t.match(/(\d{1,2}):(\d{2})\s*(am|pm)/i); let h=+m[1]%12; if(m[3].toLowerCase()==="pm")h+=12; return h*60+ +m[2];};
+const hFmt=t=>t.replace(/\s*am$/i," a.\u00a0m.").replace(/\s*pm$/i," p.\u00a0m.");
+const hRange=(a,b)=>`<span class="t">${hFmt(a)} – ${hFmt(b)}</span><span class="h">${fmt((hMin(b)-hMin(a))/60)} h</span>`;
+function pageHorarios(rows,corte,no,total){
+  const has=k=>rows.some(r=>r.circuito===k);
+  const card=(k,title,body)=>`<div class="hcard" style="border-top-color:${U[k].color}"><div class="hn"><span class="udot" style="background:${U[k].color}"></span>${title}</div>${body}</div>`;
+  const rowsOf=fr=>fr.map(([d,a,b])=>`<div class="hrow"><span class="d">${d}</span><span class="w">${hRange(a,b)}</span></div>`).join("");
+  const simple=k=>card(k,U[k].name+(k==="METRO"?" · Medellín":""),`<div class="hc">${HORARIOS[k].nota}</div>${rowsOf(HORARIOS[k].fr)}`);
+  const cards=[];
+  if(has("METRO")) cards.push(simple("METRO"));
+  if(has("TRANSMILENIO")) cards.push(simple("TRANSMILENIO"));
+  if(has("VALLAS")) cards.push(simple("VALLAS"));
+  if(has("PEAJES")) cards.push(card("PEAJES","Peajes",`<div class="hc">Lunes a domingo, por pantalla</div>`+HORARIOS.PEAJES.pant.map(([n,fr])=>fr?`<div class="hrow"><span class="d">${n}</span><span class="w">${hRange(fr[0][1],fr[0][2])}</span></div>`:`<div class="hrow none"><span class="d">${n}</span><span class="t">Sin horario registrado</span></div>`).join("")));
+  const C=HORARIOS.CC;
+  const cc=has("CENTROS COMERCIALES")?card("CENTROS COMERCIALES","Centros comerciales",`<table class="ht"><tr><th>Centro comercial</th><th>${C.dias[0]}</th><th>${C.dias[1]}</th></tr>${C.pant.map(([n,a,b,c,d])=>`<tr><td>${n}</td><td>${hRange(a,b)}</td><td>${hRange(c,d)}</td></tr>`).join("")}</table>`):"";
+  return `<div class="sheet">${header(corte,"Ecosistema DOOH i.Co · Horarios")}
+    <div class="title"><div><h1 class="sm">Horarios de las pantallas</h1>
+      <p>Horario full time de encendido de las pantallas por unidad de negocio y horas al aire por día.</p></div>
+      <div class="pgno">Página ${no} de ${total} · Horarios</div></div>
+    <div class="hgrid"><div class="hcol">${cards.join("")}</div><div>${cc}</div></div>
+  </div>`;
+}
+
 function render(){
   const rows=(MODE==="BOG"?SRC.BOG.rows:[...SRC.MED.rows,...SRC.BOG.rows]).filter(r=>U[r.circuito]);
   const corte=(document.getElementById('corte').value||longDate(new Date())).trim();
-  const cities=["MED","BOG"].filter(c=>rows.some(r=>r.region===c)), total=1+cities.length;
-  document.getElementById('stage').innerHTML=page1(rows,corte,total)+cities.map((c,i)=>pageCity(c,rows,corte,i+2,total)).join("");
+  const cities=["MED","BOG"].filter(c=>rows.some(r=>r.region===c)), total=1+cities.length+(rows.length?1:0);
+  document.getElementById('stage').innerHTML=page1(rows,corte,total)+cities.map((c,i)=>pageCity(c,rows,corte,i+2,total)).join("")+(rows.length?pageHorarios(rows,corte,total,total):"");
 }
 /* ---------- Revisión automática antes de descargar ---------- */
 function checks(){
